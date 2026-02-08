@@ -529,6 +529,46 @@ def _(func, types, args, kwargs):
     return return_and_correct_aliasing(func, args, kwargs, new)
 
 
+@implements(aten.select.int)
+def _(func, types, args, kwargs):
+    """Select operation for Int4Tensor
+
+    Enables indexing 3D MoE expert tensors like self.weight[expert_idx].
+    Currently only supports dim=0 (selecting from the first dimension).
+
+    For 3D tensors with shape [num_experts, N, K]:
+    - qdata shape: [num_experts, N, K/2]
+    - scale shape: [num_experts, K/group_size, N]
+    - Selecting expert i returns 2D tensor with shape [N, K]
+    """
+    self, dim, index = args
+
+    # Only support dim=0 for now (selecting from batch/expert dimension)
+    assert dim == 0, f"Int4Tensor aten.select.int only supports dim=0, got dim={dim}"
+
+    # Select from qdata, scale, and zero_point
+    new_qdata = self.qdata[index]
+    new_scale = self.scale[index]
+    new_zero_point = self.zero_point[index] if self.zero_point is not None else None
+
+    # Update block_size - remove first dimension
+    new_block_size = self.block_size[1:] if len(self.block_size) > 1 else self.block_size
+
+    # Update shape - remove selected dimension
+    new_shape = list(self.shape)
+    new_shape.pop(dim)
+
+    new = Int4Tensor(
+        new_qdata,
+        new_scale,
+        new_zero_point,
+        new_block_size,
+        new_shape,
+        act_pre_scale=self.act_pre_scale,
+    )
+    return return_and_correct_aliasing(func, args, kwargs, new)
+
+
 Int4Tensor.__module__ = "torchao.quantization"
 
 # Allow a model with Int4Tensor weights to be loaded with `weights_only=True`
